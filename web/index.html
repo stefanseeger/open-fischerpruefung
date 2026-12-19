@@ -178,6 +178,7 @@
                 <option value="correct">Richtig beantwortet</option>
                 <option value="wrong">Falsch beantwortet</option>
                 <option value="unanswered">Noch unbeantwortet</option>
+                <option value="flagged">Markierte Fragen</option>
               </select>
             </div>
           </div>
@@ -242,6 +243,17 @@
                   <span class="random-pool-description">Noch einmal versuchen</span>
                 </button>
                 <button
+                  class="random-pool-option"
+                  data-random-mode="flagged"
+                  id="randomModeFlagged"
+                  type="button"
+                  aria-pressed="false"
+                >
+                  <span class="random-pool-title">Markierte Fragen</span>
+                  <span class="random-pool-count" id="randomModeFlaggedCount">0</span>
+                  <span class="random-pool-description">Gezielt gemerkte Fragen</span>
+                </button>
+                <button
                   class="random-pool-option active"
                   data-random-mode="all"
                   id="randomModeAll"
@@ -288,9 +300,12 @@
 
         <div class="quiz-footer">
           <span class="muted small" id="randomCatalogNum">Katalog-Nr.</span>
-          <button id="randomNextBtn" class="btn btn-primary hidden">Nächste Frage →</button>
+          <div class="quiz-footer-actions">
+            <button id="flagRandomQuestionBtn" class="btn btn-ghost" type="button">☆ Markieren</button>
+            <button id="randomNextBtn" class="btn btn-primary hidden" type="button">Nächste Frage →</button>
+          </div>
         </div>
-        <p class="muted small shortcut-hint">Tastatur: <strong>1–3</strong> Antwort · <strong>Enter</strong> Nächste Frage</p>
+        <p class="muted small shortcut-hint">Tastatur: <strong>1–3</strong> Antwort · <strong>4</strong> Markieren · <strong>Enter</strong> Nächste Frage</p>
       </div>
     </section>
 

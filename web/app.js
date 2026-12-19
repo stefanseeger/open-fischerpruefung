@@ -180,9 +180,10 @@ function loadProgress(bundesland = DEFAULT_BUNDESLAND) {
         entry.questionStatus && typeof entry.questionStatus === "object"
           ? { ...entry.questionStatus }
           : {},
+      flaggedQuestions: new Set(Array.isArray(entry.flaggedQuestions) ? entry.flaggedQuestions : []),
     };
   }
-  return { examHistory: [], questionStatus: {} };
+  return { examHistory: [], questionStatus: {}, flaggedQuestions: new Set() };
 }
 
 function saveProgress(bundesland = state.bundesland) {
@@ -190,9 +191,30 @@ function saveProgress(bundesland = state.bundesland) {
   store.byState[bundesland] = {
     examHistory: (state.progress.examHistory || []).slice(0, 10),
     questionStatus: state.progress.questionStatus || {},
+    flaggedQuestions: [...(state.progress.flaggedQuestions || [])],
   };
   writeProgressStore(store);
   syncAllProgressViews();
+}
+
+function isQuestionFlagged(q) {
+  return Boolean(q && state.progress.flaggedQuestions?.has(questionUid(q)));
+}
+
+function toggleQuestionFlag(q) {
+  if (!q) return false;
+  if (!(state.progress.flaggedQuestions instanceof Set)) {
+    state.progress.flaggedQuestions = new Set(state.progress.flaggedQuestions || []);
+  }
+  const uid = questionUid(q);
+  if (state.progress.flaggedQuestions.has(uid)) {
+    state.progress.flaggedQuestions.delete(uid);
+  } else {
+    state.progress.flaggedQuestions.add(uid);
+  }
+  saveProgress();
+  updateRandomPromptCounts();
+  return state.progress.flaggedQuestions.has(uid);
 }
 
 function readLearnDoneStore() {
@@ -2559,8 +2581,13 @@ function renderCatalogResults(resetScroll = true) {
 
   catalogMatches = state.questions.filter((q) => {
     if (cat !== "all" && q.kategorie !== cat) return false;
-    const status = state.progress.questionStatus[questionUid(q)] || "unanswered";
-    if (statusFilter !== "all" && status !== statusFilter) return false;
+    const uid = questionUid(q);
+    const status = state.progress.questionStatus[uid] || "unanswered";
+    if (statusFilter === "flagged") {
+      if (!state.progress.flaggedQuestions?.has(uid)) return false;
+    } else if (statusFilter !== "all" && status !== statusFilter) {
+      return false;
+    }
     if (!query) return true;
     const numLower = String(q.nummer).toLowerCase();
     const inNum = numLower === query || `#${numLower}` === query;
@@ -2605,6 +2632,8 @@ function renderCatalogQuestionCard(q, card = document.createElement("article")) 
       : status === "wrong"
       ? '<span class="badge badge-danger">Falsch beantwortet</span>'
       : "";
+  const isFlagged = isQuestionFlagged(q);
+  const flagBadge = isFlagged ? '<span class="badge badge-warning">★ Markiert</span>' : "";
   const aiTag = isAiQuestion(q) ? ` <span class="badge badge-warning">KI-Vorschlag</span>` : "";
   const badges = renderQuestionBadgesHtml(q);
 
@@ -2615,10 +2644,13 @@ function renderCatalogQuestionCard(q, card = document.createElement("article")) 
     <div class="catalog-question-head">
       <div class="question-meta-badges">
         <span class="badge badge-accent">${escapeHtml(q.kategorie)} · Nr. ${escapeHtml(q.nummer)}</span>
-        ${statusBadge}${badges}
+        ${statusBadge}${flagBadge}${badges}
       </div>
       <div class="catalog-question-actions">
-        ${hasAnswer && !isImg ? '<button class="btn btn-ghost small" data-catalog-reveal>Lösung anzeigen</button>' : ""}
+        <button class="btn btn-ghost small" data-catalog-flag type="button">${
+          isFlagged ? "★ Markiert" : "☆ Markieren"
+        }</button>
+        ${hasAnswer && !isImg ? '<button class="btn btn-ghost small" data-catalog-reveal type="button">Lösung anzeigen</button>' : ""}
       </div>
     </div>
     <h2 class="question-text">${escapeHtml(q.nummer)}. ${escapeHtml(q.frage)}</h2>
@@ -2685,6 +2717,14 @@ function renderCatalogQuestionCard(q, card = document.createElement("article")) 
     `;
   }
 
+  card.querySelector("[data-catalog-flag]")?.addEventListener("click", () => {
+    toggleQuestionFlag(q);
+    if (document.getElementById("catalogStatusFilter").value === "flagged") {
+      renderCatalogResults(false);
+    } else {
+      renderCatalogQuestionCard(q, card);
+    }
+  });
   card.querySelector("[data-catalog-reveal]")?.addEventListener("click", () => {
     catalogAnswers.set(uid, "__revealed__");
     renderCatalogQuestionCard(q, card);
@@ -2801,16 +2841,21 @@ function updateRandomPromptCounts() {
   const wrongCount = catPool.filter(
     (q) => state.progress.questionStatus[questionUid(q)] === "wrong"
   ).length;
+  const flaggedCount = catPool.filter(
+    (q) => state.progress.flaggedQuestions?.has(questionUid(q))
+  ).length;
 
   const uBtn = document.getElementById("randomModeUnanswered");
   const wBtn = document.getElementById("randomModeWrong");
+  const fBtn = document.getElementById("randomModeFlagged");
   const aBtn = document.getElementById("randomModeAll");
   const modeCounts = {
     unanswered: unansweredCount,
     wrong: wrongCount,
+    flagged: flaggedCount,
     all: catPool.length,
   };
-  [uBtn, wBtn, aBtn].forEach((button) => {
+  [uBtn, wBtn, fBtn, aBtn].forEach((button) => {
     if (!button) return;
     const mode = button.dataset.randomMode;
     button.classList.toggle("active", mode === selectedRandomMode);
@@ -2845,6 +2890,9 @@ function updateRandomPromptCounts() {
     msgEl.style.color = "var(--warning)";
   } else if (selectedPoolCount === 0 && selectedRandomMode === "wrong") {
     msgEl.textContent = "In diesem Pool gibt es keine falsch beantworteten Fragen.";
+    msgEl.style.color = "var(--warning)";
+  } else if (selectedPoolCount === 0 && selectedRandomMode === "flagged") {
+    msgEl.textContent = "In diesem Pool gibt es keine markierten Fragen.";
     msgEl.style.color = "var(--warning)";
   } else if (selectedPoolCount === 0 && selectedRandomMode === "unanswered") {
     msgEl.textContent = "Alle passenden Fragen wurden bereits beantwortet.";
@@ -2892,6 +2940,8 @@ function startRandomPractice(mode) {
     pool = pool.filter((q) => !state.progress.questionStatus[questionUid(q)]);
   } else if (mode === "wrong") {
     pool = pool.filter((q) => state.progress.questionStatus[questionUid(q)] === "wrong");
+  } else if (mode === "flagged") {
+    pool = pool.filter((q) => state.progress.flaggedQuestions?.has(questionUid(q)));
   }
 
   if (pool.length === 0) {
@@ -2907,6 +2957,8 @@ function startRandomPractice(mode) {
         "Die Auswahl enthält Bildfragen. Aktiviere „Bildfragen einbeziehen“, um sie zu trainieren.";
     } else if (mode === "wrong") {
       msgEl.textContent = "In diesem Pool gibt es keine falsch beantworteten Fragen.";
+    } else if (mode === "flagged") {
+      msgEl.textContent = "In diesem Pool gibt es keine markierten Fragen.";
     } else if (mode === "unanswered") {
       msgEl.textContent = "Alle passenden Fragen wurden bereits beantwortet.";
     } else {
@@ -2970,6 +3022,13 @@ function initRandomPractice() {
     document.getElementById("randomSetupCard").scrollIntoView({ behavior: "smooth", block: "start" });
   });
 
+  document.getElementById("flagRandomQuestionBtn")?.addEventListener("click", () => {
+    const q = state.random.items[state.random.pos];
+    if (!q) return;
+    toggleQuestionFlag(q);
+    renderRandomQuestion();
+  });
+
   document.getElementById("randomNextBtn").addEventListener("click", () => {
     state.random.pos += 1;
     state.random.answered = false;
@@ -2980,6 +3039,7 @@ function initRandomPractice() {
 
 function renderRandomQuestion() {
   const nextBtn = document.getElementById("randomNextBtn");
+  const flagBtn = document.getElementById("flagRandomQuestionBtn");
   const feedbackSlot = document.getElementById("randomFeedbackSlot");
   const optContainer = document.getElementById("randomOptionsList");
   const aiBadge = document.getElementById("randomAiBadge");
@@ -3002,11 +3062,16 @@ function renderRandomQuestion() {
     document.getElementById("randomCatalogNum").textContent = "";
     optContainer.innerHTML = "";
     feedbackSlot.innerHTML = "";
+    if (flagBtn) flagBtn.classList.add("hidden");
     nextBtn.classList.add("hidden");
     return;
   }
 
   const q = state.random.items[state.random.pos];
+  if (flagBtn) {
+    flagBtn.classList.remove("hidden");
+    flagBtn.textContent = isQuestionFlagged(q) ? "★ Markierung entfernen" : "☆ Markieren";
+  }
   const isImg = isOriginalImageQuestion(q);
   if (isImg && q.richtige_antwort && !state.random.answered) {
     state.random.answered = true;
@@ -3543,6 +3608,15 @@ function initKeyboardShortcuts() {
           document.querySelectorAll("#randomOptionsList .option-btn")[idx]?.click();
         } else if (focusedQuestion) {
           focusedQuestion.querySelectorAll(".option-btn")[idx]?.click();
+        }
+        return;
+      }
+
+      if (e.key === "4") {
+        if (randomVisible) {
+          document.getElementById("flagRandomQuestionBtn")?.click();
+        } else if (focusedQuestion) {
+          focusedQuestion.querySelector("[data-catalog-flag]")?.click();
         }
         return;
       }
@@ -4335,7 +4409,7 @@ async function init() {
     ) {
       return;
     }
-    state.progress = { examHistory: [], questionStatus: {} };
+    state.progress = { examHistory: [], questionStatus: {}, flaggedQuestions: new Set() };
     state.learn.doneTopics = new Set();
     saveProgress(state.bundesland);
     saveLearnDone(state.bundesland);
