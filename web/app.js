@@ -2186,7 +2186,10 @@ function renderExamQuestion() {
   }
 
   const flagBtn = document.getElementById("flagExamQuestionBtn");
-  flagBtn.textContent = flagged.has(currentIdx) ? "★ Markierung entfernen" : "☆ Markieren";
+  const isExamFlagged = flagged.has(currentIdx);
+  flagBtn.textContent = isExamFlagged ? "★ Markierung entfernen" : "☆ Markieren";
+  flagBtn.classList.toggle("is-flagged", isExamFlagged);
+  flagBtn.setAttribute("aria-pressed", isExamFlagged ? "true" : "false");
 
   const submitBtn = document.getElementById("submitExamBtn");
   const allAnswered = answeredCount === items.length;
@@ -2534,14 +2537,13 @@ function renderExamReviewList() {
         ? `${optionNum(userAns)}) ${q.antwortmoeglichkeiten[userAns] ?? ""}`
         : "Keine Antwort";
       const rightText = `${optionNum(q.richtige_antwort)}) ${q.richtige_antwort_text ?? ""}`;
-      const flagBadge = isFlagged ? '<span class="badge badge-warning">★ Markiert</span>' : "";
       const extraBadges = renderQuestionBadgesHtml(q);
       return `
         <div class="review-item ${isOk ? "ok" : "err"}">
           <div class="review-item-head">
             <div class="review-item-badges">
               <span class="badge badge-info">Frage ${idx + 1} · ${escapeHtml(q.kategorie)}</span>
-              ${flagBadge}${extraBadges}
+              ${extraBadges}
             </div>
             <div class="review-item-actions">
               <button
@@ -2734,7 +2736,6 @@ function renderCatalogQuestionCard(q, card = document.createElement("article")) 
       ? '<span class="badge badge-danger">Falsch beantwortet</span>'
       : "";
   const isFlagged = isQuestionFlagged(q);
-  const flagBadge = isFlagged ? '<span class="badge badge-warning">★ Markiert</span>' : "";
   const aiTag = isAiQuestion(q) ? ` <span class="badge badge-warning">KI-Vorschlag</span>` : "";
   const badges = renderQuestionBadgesHtml(q);
 
@@ -2745,12 +2746,16 @@ function renderCatalogQuestionCard(q, card = document.createElement("article")) 
     <div class="catalog-question-head">
       <div class="question-meta-badges">
         <span class="badge badge-accent">${escapeHtml(q.kategorie)} · Nr. ${escapeHtml(q.nummer)}</span>
-        ${statusBadge}${flagBadge}${badges}
+        ${statusBadge}${badges}
       </div>
       <div class="catalog-question-actions">
-        <button class="btn btn-ghost small" data-catalog-flag type="button">${
-          isFlagged ? "★ Markiert" : "☆ Markieren"
-        }</button>
+        <button
+          class="btn btn-ghost small${isFlagged ? " is-flagged" : ""}"
+          data-catalog-flag
+          type="button"
+          aria-pressed="${isFlagged ? "true" : "false"}"
+          title="${isFlagged ? "Markierung entfernen" : "Frage zum Lernen & Üben markieren"}"
+        >${isFlagged ? "★ Markiert" : "☆ Markieren"}</button>
         ${hasAnswer && !isImg ? '<button class="btn btn-ghost small" data-catalog-reveal type="button">Lösung anzeigen</button>' : ""}
       </div>
     </div>
@@ -3170,8 +3175,11 @@ function renderRandomQuestion() {
 
   const q = state.random.items[state.random.pos];
   if (flagBtn) {
+    const isFlagged = isQuestionFlagged(q);
     flagBtn.classList.remove("hidden");
-    flagBtn.textContent = isQuestionFlagged(q) ? "★ Markierung entfernen" : "☆ Markieren";
+    flagBtn.textContent = isFlagged ? "★ Markierung entfernen" : "☆ Markieren";
+    flagBtn.classList.toggle("is-flagged", isFlagged);
+    flagBtn.setAttribute("aria-pressed", isFlagged ? "true" : "false");
   }
   const isImg = isOriginalImageQuestion(q);
   if (isImg && q.richtige_antwort && !state.random.answered) {
@@ -4388,8 +4396,6 @@ function renderLearnQuestionModal() {
   document.getElementById("learnModalQuestion").textContent = `${q.nummer}. ${q.frage}`;
 
   const isFlagged = isQuestionFlagged(q);
-  const flagBadge = document.getElementById("learnModalFlagBadge");
-  if (flagBadge) flagBadge.classList.toggle("hidden", !isFlagged);
   const flagBtn = document.getElementById("learnModalFlagBtn");
   if (flagBtn) {
     flagBtn.textContent = isFlagged ? "★ Markiert" : "☆ Markieren";
