@@ -13,7 +13,7 @@ const LEGACY_LEARN_DONE_KEY = "fischerpruefung_hessen_learn_done_v1";
 const LEGACY_VIEW_KEY = "fischerpruefung_hessen_view_v1";
 
 const VALID_VIEWS = new Set(["learn", "practice", "exam"]);
-const VALID_CATALOG_STATUS_FILTERS = new Set(["all", "correct", "wrong", "unanswered"]);
+const VALID_CATALOG_STATUS_FILTERS = new Set(["all", "correct", "wrong", "unanswered", "flagged"]);
 const VIEW_TO_SLUG = { learn: "lernen", practice: "ueben", exam: "probeklausur" };
 const SLUG_TO_VIEW = {
   lernen: "learn",
