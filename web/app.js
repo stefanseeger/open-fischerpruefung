@@ -3375,6 +3375,36 @@ function unpackDoneTopics(raw) {
   return restored;
 }
 
+function packFlaggedQuestions() {
+  const flagged = state.progress.flaggedQuestions;
+  if (!flagged || flagged.size === 0 || state.questions.length === 0) return "";
+  const packed = new Uint8Array(Math.ceil(state.questions.length / 8));
+  let lastNonZeroByte = -1;
+  state.questions.forEach((q, idx) => {
+    if (flagged.has(questionUid(q))) {
+      const byteIdx = idx >> 3;
+      packed[byteIdx] |= 1 << (idx & 7);
+      if (byteIdx > lastNonZeroByte) lastNonZeroByte = byteIdx;
+    }
+  });
+  if (lastNonZeroByte < 0) return "";
+  return toBase64Url(packed.subarray(0, lastNonZeroByte + 1));
+}
+
+function unpackFlaggedQuestions(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw !== "string" || raw.length === 0) return [];
+  const packed = fromBase64Url(raw);
+  const restored = [];
+  state.questions.forEach((q, idx) => {
+    const byteIdx = idx >> 3;
+    if (byteIdx < packed.length && ((packed[byteIdx] >> (idx & 7)) & 1)) {
+      restored.push(questionUid(q));
+    }
+  });
+  return restored;
+}
+
 function encodeSyncUrl() {
   const rules = getPruefungsordnung();
   const groupDefs = rules.sachgebiete || [];
@@ -3397,15 +3427,17 @@ function encodeSyncUrl() {
     h.autoSubmitted ? 1 : 0,
   ]);
 
-  const jsonBytes = new TextEncoder().encode(
-    JSON.stringify({
-      v: 3,
-      s: state.bundesland,
-      q: toBase64Url(packed),
-      e: compactExams,
-      d: packDoneTopics(),
-    })
-  );
+  const packedFlags = packFlaggedQuestions();
+  const payload = {
+    v: 3,
+    s: state.bundesland,
+    q: toBase64Url(packed),
+    e: compactExams,
+    d: packDoneTopics(),
+  };
+  if (packedFlags) payload.f = packedFlags;
+
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(payload));
   const token = toBase64Url(jsonBytes);
   return `${window.location.origin}${window.location.pathname}#sync=${token}`;
 }
@@ -3475,7 +3507,8 @@ function decodeSyncPayload(payload, targetState) {
     });
 
     const doneTopics = unpackDoneTopics(payload.d);
-    return { targetState, questionStatus, examHistory, doneTopics };
+    const flaggedQuestions = unpackFlaggedQuestions(payload.f);
+    return { targetState, questionStatus, examHistory, doneTopics, flaggedQuestions };
   } catch {
     return null;
   }
@@ -3569,11 +3602,12 @@ async function checkIncomingSync() {
 
   const correctCount = Object.values(incoming.questionStatus).filter((v) => v === "correct").length;
   const wrongCount = Object.values(incoming.questionStatus).filter((v) => v === "wrong").length;
+  const flaggedCount = incoming.flaggedQuestions.length;
   const examCount = incoming.examHistory.length;
 
   const banner = document.getElementById("syncImportBanner");
   document.getElementById("syncImportSummary").textContent =
-    `Bundesland: ${targetMeta.bundesland} · Richtig: ${correctCount} · Falsch: ${wrongCount} · Klausuren: ${examCount}. Möchtest du diesen Stand übernehmen?`;
+    `Bundesland: ${targetMeta.bundesland} · Richtig: ${correctCount} · Falsch: ${wrongCount} · Markiert: ${flaggedCount} · Klausuren: ${examCount}. Möchtest du diesen Stand übernehmen?`;
   banner.classList.remove("hidden");
 
   const finishSync = () => {
@@ -3614,12 +3648,17 @@ async function checkIncomingSync() {
       }
     });
     incoming.doneTopics.forEach((id) => state.learn.doneTopics.add(id));
+    if (!(state.progress.flaggedQuestions instanceof Set)) {
+      state.progress.flaggedQuestions = new Set(state.progress.flaggedQuestions || []);
+    }
+    incoming.flaggedQuestions.forEach((uid) => state.progress.flaggedQuestions.add(uid));
     finishSync();
   };
 
   document.getElementById("syncReplaceBtn").onclick = () => {
     state.progress.questionStatus = incoming.questionStatus;
     state.progress.examHistory = incoming.examHistory;
+    state.progress.flaggedQuestions = new Set(incoming.flaggedQuestions);
     state.learn.doneTopics = new Set(incoming.doneTopics);
     finishSync();
   };

@@ -1,4 +1,4 @@
-const SHELL_CACHE = "open-fischerpruefung-shell-v2";
+const SHELL_CACHE = "open-fischerpruefung-shell-v3";
 const DATA_CACHE = "open-fischerpruefung-data-v1";
 const SHELL_FILES = [
   "./index.html",
@@ -27,7 +27,13 @@ async function cacheSuccessfulResponse(cacheName, request, response) {
 
 async function networkFirst(request, cacheName) {
   try {
-    return await cacheSuccessfulResponse(cacheName, request, await fetch(request));
+    const response = await fetch(request);
+    if (response.ok) {
+      return await cacheSuccessfulResponse(cacheName, request, response);
+    }
+    const cached = await caches.match(request);
+    if (cached) return cached;
+    return response;
   } catch (error) {
     const cached = await caches.match(request);
     if (cached) return cached;
@@ -41,7 +47,10 @@ async function handleNavigation(request) {
     if (response.ok) {
       const cache = await caches.open(SHELL_CACHE);
       await cache.put(scopedUrl("./index.html"), response.clone());
+      return response;
     }
+    const cached = await caches.match(scopedUrl("./index.html"));
+    if (cached) return cached;
     return response;
   } catch (error) {
     const cached = await caches.match(scopedUrl("./index.html"));
@@ -93,11 +102,5 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  event.respondWith(
-    (async () => {
-      const cached = await caches.match(request);
-      if (cached) return cached;
-      return networkFirst(request, SHELL_CACHE);
-    })()
-  );
+  event.respondWith(networkFirst(request, SHELL_CACHE));
 });
