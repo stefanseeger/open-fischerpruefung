@@ -1749,11 +1749,15 @@ function syncLearnProgressUi() {
   document.querySelectorAll(".learn-ref-chip[data-uid]").forEach((chip) => {
     const uid = chip.dataset.uid;
     const status = state.progress.questionStatus[uid];
+    const flagged = Boolean(state.progress.flaggedQuestions?.has(uid));
     chip.classList.toggle("is-correct", status === "correct");
     chip.classList.toggle("is-wrong", status === "wrong");
+    chip.classList.toggle("is-flagged", flagged);
     const num = uid.split("::")[1] || "";
+    chip.textContent = flagged ? `★ #${num}` : `#${num}`;
     const statusLabel = status === "correct" ? "Richtig" : status === "wrong" ? "Falsch" : "Offen";
-    chip.title = `Originalfrage Nr. ${num} öffnen (${statusLabel})`;
+    const flagSuffix = flagged ? " · Markiert" : "";
+    chip.title = `Originalfrage Nr. ${num} öffnen (${statusLabel}${flagSuffix})`;
   });
 
   state.learn.categories.forEach((cat) => {
@@ -1846,6 +1850,13 @@ function syncAllProgressViews() {
 
   if (state.activeView === "practice" && state.questions.length > 0) {
     renderCatalogResults(false);
+  }
+  if (
+    state.activeView === "exam" &&
+    state.exam.results &&
+    !document.getElementById("examResultsScreen")?.classList.contains("hidden")
+  ) {
+    renderExamReviewList();
   }
 }
 
@@ -1948,15 +1959,60 @@ function renderExamHistory() {
         ${h.passed ? "Bestanden" : "Nicht bestanden"}
       </span>
     `;
+    const actions = document.createElement("div");
+    actions.className = "history-item-actions";
     if (Array.isArray(h.items) && h.items.length > 0) {
       const viewBtn = document.createElement("button");
+      viewBtn.type = "button";
       viewBtn.className = "btn btn-ghost small";
       viewBtn.textContent = "Auswertung";
       viewBtn.addEventListener("click", () => openSavedExam(idx));
-      row.appendChild(viewBtn);
+      actions.appendChild(viewBtn);
     }
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "btn btn-ghost small btn-danger-ghost";
+    deleteBtn.textContent = "Löschen";
+    deleteBtn.title = "Probeklausur löschen";
+    deleteBtn.setAttribute("aria-label", `Probeklausur vom ${h.date} löschen`);
+    deleteBtn.addEventListener("click", () => deleteSavedExam(idx));
+    actions.appendChild(deleteBtn);
+    row.appendChild(actions);
     list.appendChild(row);
   });
+}
+
+function deleteSavedExam(historyIdx) {
+  const history = state.progress.examHistory || [];
+  const entry = history[historyIdx];
+  if (!entry) return;
+  if (!confirm(`Abgeschlossene Probeklausur vom ${entry.date} wirklich löschen?`)) {
+    return;
+  }
+
+  history.splice(historyIdx, 1);
+
+  const resultsScreen = document.getElementById("examResultsScreen");
+  const viewingDeleted = state.exam.activeHistoryIdx === historyIdx;
+  if (viewingDeleted) {
+    state.exam.activeHistoryIdx = null;
+    state.exam.results = null;
+    if (resultsScreen && !resultsScreen.classList.contains("hidden")) {
+      resultsScreen.classList.add("hidden");
+      document.getElementById("examStartScreen")?.classList.remove("hidden");
+      updateModeGuideVisibility();
+      pushRoute(`#/${state.bundesland}/${VIEW_TO_SLUG.exam}`, true);
+    }
+  } else if (
+    state.exam.activeHistoryIdx !== null &&
+    state.exam.activeHistoryIdx !== undefined &&
+    state.exam.activeHistoryIdx > historyIdx
+  ) {
+    state.exam.activeHistoryIdx -= 1;
+  }
+
+  saveProgress();
+  renderExamHistory();
 }
 
 function buildExamGroupsFromItems(items, rules = getPruefungsordnung()) {
@@ -2430,6 +2486,15 @@ function renderExamResults() {
   const reviewSelect = document.getElementById("reviewCategoryFilter");
   if (reviewSelect) reviewSelect.value = state.exam.reviewCat;
 
+  const deleteFromResultsBtn = document.getElementById("deleteExamFromResultsBtn");
+  if (deleteFromResultsBtn) {
+    const canDelete =
+      state.exam.activeHistoryIdx !== null &&
+      state.exam.activeHistoryIdx !== undefined &&
+      Boolean(state.progress.examHistory?.[state.exam.activeHistoryIdx]);
+    deleteFromResultsBtn.classList.toggle("hidden", !canDelete);
+  }
+
   renderExamReviewList();
 }
 
@@ -2438,12 +2503,19 @@ function renderExamReviewList() {
   if (!list) return;
   const { items, answers, reviewFilter, reviewCat } = state.exam;
 
+  const flaggedBtn = document.getElementById("reviewFilterFlaggedBtn");
+  if (flaggedBtn) {
+    const flaggedCount = items.filter((q) => isQuestionFlagged(q)).length;
+    flaggedBtn.textContent = `Markiert (${flaggedCount})`;
+  }
+
   const filtered = items
     .map((q, idx) => ({ q, idx, userAns: answers[idx] }))
     .filter(({ q, userAns }) => {
       if (reviewCat !== "all" && q.kategorie !== reviewCat && q.examCat !== reviewCat) return false;
       if (reviewFilter === "correct" && userAns !== q.richtige_antwort) return false;
       if (reviewFilter === "wrong" && userAns === q.richtige_antwort) return false;
+      if (reviewFilter === "flagged" && !isQuestionFlagged(q)) return false;
       return true;
     });
 
@@ -2455,21 +2527,34 @@ function renderExamReviewList() {
   list.innerHTML = filtered
     .map(({ q, idx, userAns }) => {
       const isOk = userAns === q.richtige_antwort;
+      const isFlagged = isQuestionFlagged(q);
       const userText = userAns
         ? `${optionNum(userAns)}) ${q.antwortmoeglichkeiten[userAns] ?? ""}`
         : "Keine Antwort";
       const rightText = `${optionNum(q.richtige_antwort)}) ${q.richtige_antwort_text ?? ""}`;
+      const flagBadge = isFlagged ? '<span class="badge badge-warning">★ Markiert</span>' : "";
       const extraBadges = renderQuestionBadgesHtml(q);
       return `
         <div class="review-item ${isOk ? "ok" : "err"}">
           <div class="review-item-head">
             <div class="review-item-badges">
               <span class="badge badge-info">Frage ${idx + 1} · ${escapeHtml(q.kategorie)}</span>
-              ${extraBadges}
+              ${flagBadge}${extraBadges}
             </div>
-            <span class="badge ${isOk ? "badge-success" : "badge-danger"}">
-              ${isOk ? "Richtig" : "Falsch"}
-            </span>
+            <div class="review-item-actions">
+              <button
+                type="button"
+                class="btn btn-ghost small${isFlagged ? " is-flagged" : ""}"
+                data-review-flag="${idx}"
+                aria-pressed="${isFlagged ? "true" : "false"}"
+                title="${isFlagged ? "Markierung entfernen" : "Frage zum Lernen & Üben markieren"}"
+              >
+                ${isFlagged ? "★ Markiert" : "☆ Markieren"}
+              </button>
+              <span class="badge ${isOk ? "badge-success" : "badge-danger"}">
+                ${isOk ? "Richtig" : "Falsch"}
+              </span>
+            </div>
           </div>
           <div><strong>${escapeHtml(q.nummer)}. ${escapeHtml(q.frage)}</strong></div>
           <div class="review-answers">
@@ -2497,6 +2582,11 @@ function initExamControls() {
     updateRandomPromptCounts();
     updateModeGuideVisibility();
     pushRoute(`#/${state.bundesland}/${VIEW_TO_SLUG.exam}`);
+  });
+  document.getElementById("deleteExamFromResultsBtn")?.addEventListener("click", () => {
+    if (state.exam.activeHistoryIdx !== null && state.exam.activeHistoryIdx !== undefined) {
+      deleteSavedExam(state.exam.activeHistoryIdx);
+    }
   });
   document.getElementById("submitExamBtn").addEventListener("click", () => finishExam(false));
 
@@ -2558,6 +2648,15 @@ function initExamControls() {
   document.getElementById("reviewCategoryFilter").addEventListener("change", (e) => {
     state.exam.reviewCat = e.target.value;
     renderExamReviewList();
+  });
+
+  document.getElementById("examReviewList")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-review-flag]");
+    if (!btn) return;
+    const idx = Number(btn.dataset.reviewFlag);
+    const q = state.exam.items[idx];
+    if (!q) return;
+    toggleQuestionFlag(q);
   });
 }
 
@@ -3569,6 +3668,8 @@ function initKeyboardShortcuts() {
       if (e.key === "1" || e.key === "2" || e.key === "3") {
         const idx = Number(e.key) - 1;
         document.querySelectorAll("#learnModalOptions .option-btn")[idx]?.click();
+      } else if (e.key === "4") {
+        document.getElementById("learnModalFlagBtn")?.click();
       }
       return;
     }
@@ -4179,11 +4280,12 @@ function renderLearnContent() {
           chip.type = "button";
           const uid = `${cat.kategorie}::${String(num)}`;
           const status = state.progress.questionStatus[uid];
+          const flagged = Boolean(state.progress.flaggedQuestions?.has(uid));
           chip.dataset.uid = uid;
           chip.className = `learn-ref-chip ${
             status === "correct" ? "is-correct" : status === "wrong" ? "is-wrong" : ""
-          }`;
-          chip.textContent = `#${num}`;
+          }${flagged ? " is-flagged" : ""}`;
+          chip.textContent = flagged ? `★ #${num}` : `#${num}`;
           chip.title = `Originalfrage Nr. ${num} öffnen`;
           chip.addEventListener("click", () => openLearnQuestionModal(cat.kategorie, num));
           refs.appendChild(chip);
@@ -4243,6 +4345,16 @@ function renderLearnQuestionModal() {
 
   document.getElementById("learnModalMeta").textContent = `${q.kategorie} · Nr. ${q.nummer}`;
   document.getElementById("learnModalQuestion").textContent = `${q.nummer}. ${q.frage}`;
+
+  const isFlagged = isQuestionFlagged(q);
+  const flagBadge = document.getElementById("learnModalFlagBadge");
+  if (flagBadge) flagBadge.classList.toggle("hidden", !isFlagged);
+  const flagBtn = document.getElementById("learnModalFlagBtn");
+  if (flagBtn) {
+    flagBtn.textContent = isFlagged ? "★ Markiert" : "☆ Markieren";
+    flagBtn.classList.toggle("is-flagged", isFlagged);
+    flagBtn.setAttribute("aria-pressed", isFlagged ? "true" : "false");
+  }
 
   const aiBadge = document.getElementById("learnModalAiBadge");
   if (aiBadge) aiBadge.classList.toggle("hidden", !isAiQuestion(q));
@@ -4354,6 +4466,11 @@ function initLearnView() {
   document.getElementById("closeLearnModalBtn")?.addEventListener("click", closeLearnQuestionModal);
   modal?.addEventListener("click", (e) => {
     if (e.target === modal) closeLearnQuestionModal();
+  });
+  document.getElementById("learnModalFlagBtn")?.addEventListener("click", () => {
+    if (!state.learn.modalQuestion) return;
+    toggleQuestionFlag(state.learn.modalQuestion);
+    renderLearnQuestionModal();
   });
   document.getElementById("learnModalRevealBtn")?.addEventListener("click", () => {
     if (!state.learn.modalQuestion) return;

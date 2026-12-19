@@ -1,4 +1,4 @@
-const SHELL_CACHE = "open-fischerpruefung-shell-v1";
+const SHELL_CACHE = "open-fischerpruefung-shell-v2";
 const DATA_CACHE = "open-fischerpruefung-data-v1";
 const SHELL_FILES = [
   "./index.html",
