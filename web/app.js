@@ -1875,16 +1875,18 @@ function updateCatalogStat() {
     const wrong = state.questions.filter(
       (q) => state.progress.questionStatus[questionUid(q)] === "wrong"
     ).length;
+    const flagged = state.questions.filter((q) => isQuestionFlagged(q)).length;
     const open = state.questions.length - correct - wrong;
-    el.textContent = `Richtig: ${correct} · Falsch: ${wrong} · Offen: ${open}`;
+    el.textContent = `Richtig: ${correct} · Falsch: ${wrong} · Offen: ${open} · Markiert: ${flagged}`;
     return;
   }
   const { totalQuestions, correctCount, wrongCount } = getProgressCountsFallback();
-  if (correctCount > 0 || wrongCount > 0) {
+  const flaggedCount = state.progress.flaggedQuestions?.size || 0;
+  if (correctCount > 0 || wrongCount > 0 || flaggedCount > 0) {
     const open = Math.max(0, totalQuestions - correctCount - wrongCount);
-    el.textContent = `Richtig: ${correctCount} · Falsch: ${wrongCount} · Offen: ${open}`;
+    el.textContent = `Richtig: ${correctCount} · Falsch: ${wrongCount} · Offen: ${open} · Markiert: ${flaggedCount}`;
   } else {
-    el.textContent = `Fragenkatalog: ${meta.anzahl_fragen} Fragen`;
+    el.textContent = `Fragenkatalog: ${meta.anzahl_fragen} Fragen · Markiert: 0`;
   }
 }
 
