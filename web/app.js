@@ -170,12 +170,64 @@ function writeProgressStore(store) {
   }
 }
 
+function parseExamDateTimestamp(dateStr) {
+  if (typeof dateStr !== "string") return 0;
+  const trimmed = dateStr.trim();
+  if (!trimmed) return 0;
+  const match = trimmed.match(
+    /^(\d{1,2})\.(\d{1,2})\.(\d{2,4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/
+  );
+  if (match) {
+    const day = Number(match[1]);
+    const month = Number(match[2]);
+    let year = Number(match[3]);
+    if (year < 100) year += 2000;
+    const hour = match[4] !== undefined ? Number(match[4]) : 0;
+    const minute = match[5] !== undefined ? Number(match[5]) : 0;
+    const second = match[6] !== undefined ? Number(match[6]) : 0;
+    const ts = new Date(year, month - 1, day, hour, minute, second).getTime();
+    return Number.isFinite(ts) ? ts : 0;
+  }
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function getExamTimestamp(entry) {
+  if (Number.isFinite(entry?.timestamp) && entry.timestamp > 0) {
+    return entry.timestamp;
+  }
+  return parseExamDateTimestamp(entry?.date);
+}
+
+function sortExamHistory(history) {
+  if (!Array.isArray(history)) return [];
+  return history.sort((a, b) => getExamTimestamp(b) - getExamTimestamp(a));
+}
+
+function sortStateExamHistory() {
+  if (!Array.isArray(state.progress.examHistory)) {
+    state.progress.examHistory = [];
+    return state.progress.examHistory;
+  }
+  const activeIdx = state.exam.activeHistoryIdx;
+  const activeEntry =
+    activeIdx !== null && activeIdx !== undefined
+      ? state.progress.examHistory[activeIdx] || null
+      : null;
+  sortExamHistory(state.progress.examHistory);
+  if (activeEntry) {
+    const newIdx = state.progress.examHistory.indexOf(activeEntry);
+    state.exam.activeHistoryIdx = newIdx >= 0 ? newIdx : null;
+  }
+  return state.progress.examHistory;
+}
+
 function loadProgress(bundesland = DEFAULT_BUNDESLAND) {
   const store = readProgressStore();
   const entry = store.byState?.[bundesland];
   if (entry && typeof entry === "object") {
     return {
-      examHistory: Array.isArray(entry.examHistory) ? entry.examHistory : [],
+      examHistory: Array.isArray(entry.examHistory) ? sortExamHistory([...entry.examHistory]) : [],
       questionStatus:
         entry.questionStatus && typeof entry.questionStatus === "object"
           ? { ...entry.questionStatus }
@@ -188,8 +240,9 @@ function loadProgress(bundesland = DEFAULT_BUNDESLAND) {
 
 function saveProgress(bundesland = state.bundesland) {
   const store = readProgressStore();
+  const sortedHistory = sortStateExamHistory();
   store.byState[bundesland] = {
-    examHistory: (state.progress.examHistory || []).slice(0, 10),
+    examHistory: sortedHistory.slice(0, 10),
     questionStatus: state.progress.questionStatus || {},
     flaggedQuestions: [...(state.progress.flaggedQuestions || [])],
   };
@@ -1941,7 +1994,7 @@ function renderExamHistory() {
   const box = document.getElementById("examHistoryBox");
   const list = document.getElementById("examHistoryList");
   if (!box || !list) return;
-  const history = state.progress.examHistory || [];
+  const history = sortStateExamHistory();
   updateModeGuideMeta();
   if (!history.length) {
     box.classList.add("hidden");
@@ -2344,8 +2397,10 @@ function finishExam(autoSubmitted = false) {
     autoSubmitted,
   };
 
-  state.progress.examHistory.unshift({
-    date: new Date().toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }),
+  const now = Date.now();
+  const newEntry = {
+    date: new Date(now).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }),
+    timestamp: now,
     totalCorrect,
     totalQuestions,
     minTotal,
@@ -2363,13 +2418,15 @@ function finishExam(autoSubmitted = false) {
       ec: q.examCat || null,
       u: state.exam.answers[idx] ?? null,
     })),
-  });
-  state.exam.activeHistoryIdx = 0;
+  };
+  state.progress.examHistory.unshift(newEntry);
+  sortStateExamHistory();
+  state.exam.activeHistoryIdx = Math.max(0, state.progress.examHistory.indexOf(newEntry));
   saveProgress();
   renderExamHistory();
   renderExamResults();
   updateModeGuideVisibility();
-  pushRoute(`#/${state.bundesland}/${VIEW_TO_SLUG.exam}/auswertung/0`, true);
+  pushRoute(`#/${state.bundesland}/${VIEW_TO_SLUG.exam}/auswertung/${state.exam.activeHistoryIdx}`, true);
 }
 
 function renderExamResults() {
@@ -3427,7 +3484,7 @@ function encodeSyncUrl() {
     packed[bitPos >> 3] |= code << (bitPos & 7);
   });
 
-  const compactExams = (state.progress.examHistory || []).slice(0, 5).map((h) => [
+  const compactExams = sortStateExamHistory().slice(0, 5).map((h) => [
     h.date,
     h.totalCorrect,
     h.passed ? 1 : 0,
@@ -3435,6 +3492,7 @@ function encodeSyncUrl() {
     groupDefs.map((g) => h.perCategory?.[g.titel]?.correct ?? 0),
     Array.isArray(h.items) && h.items.length > 0 ? packExamItemsV3(h.items) : "",
     h.autoSubmitted ? 1 : 0,
+    getExamTimestamp(h),
   ]);
 
   const packedFlags = packFlaggedQuestions();
@@ -3494,8 +3552,11 @@ function decodeSyncPayload(payload, targetState) {
         groupOrder.push(titel);
         if (minPerGroup > 0 && correct < minPerGroup) failedCategories.push(titel);
       });
+      const parsedTs =
+        Number.isFinite(row[7]) && row[7] > 0 ? row[7] : parseExamDateTimestamp(row[0]);
       const entry = {
         date: row[0],
+        ...(parsedTs > 0 ? { timestamp: parsedTs } : {}),
         totalCorrect: row[1],
         totalQuestions: rules.anzahl_fragen || 60,
         minTotal: rules.mindestpunktzahl_gesamt ?? 45,
@@ -3515,6 +3576,7 @@ function decodeSyncPayload(payload, targetState) {
       }
       return entry;
     });
+    sortExamHistory(examHistory);
 
     const doneTopics = unpackDoneTopics(payload.d);
     const flaggedQuestions = unpackFlaggedQuestions(payload.f);
@@ -3649,14 +3711,20 @@ async function checkIncomingSync() {
       if (!existing) {
         state.progress.examHistory.push(h);
         existingByKey.set(key, h);
-      } else if (
-        (!Array.isArray(existing.items) || existing.items.length === 0) &&
-        Array.isArray(h.items) &&
-        h.items.length > 0
-      ) {
-        existing.items = h.items;
+      } else {
+        if (!Number.isFinite(existing.timestamp) && Number.isFinite(h.timestamp)) {
+          existing.timestamp = h.timestamp;
+        }
+        if (
+          (!Array.isArray(existing.items) || existing.items.length === 0) &&
+          Array.isArray(h.items) &&
+          h.items.length > 0
+        ) {
+          existing.items = h.items;
+        }
       }
     });
+    sortStateExamHistory();
     incoming.doneTopics.forEach((id) => state.learn.doneTopics.add(id));
     if (!(state.progress.flaggedQuestions instanceof Set)) {
       state.progress.flaggedQuestions = new Set(state.progress.flaggedQuestions || []);
@@ -3667,7 +3735,7 @@ async function checkIncomingSync() {
 
   document.getElementById("syncReplaceBtn").onclick = () => {
     state.progress.questionStatus = incoming.questionStatus;
-    state.progress.examHistory = incoming.examHistory;
+    state.progress.examHistory = sortExamHistory([...incoming.examHistory]);
     state.progress.flaggedQuestions = new Set(incoming.flaggedQuestions);
     state.learn.doneTopics = new Set(incoming.doneTopics);
     finishSync();
